@@ -1,0 +1,105 @@
+AFTQ VAULT 使用指南（中文）
+===================================
+
+这是什么
+--------
+一个命令行工具，可以把一个文件、一个现有的 .zip/.rar 压缩包，或者
+整个文件夹，打包成一个加密的 ".aftq" 文件，并控制哪些设备可以再次
+打开它。
+
+加密方式：内容本身使用 AES-256-GCM（速度快，带认证）。
+密钥保护：采用 ML-KEM-768（FIPS 203 标准，即 "Kyber"）与 X25519 的
+混合方案，即使未来出现量子计算机，保护数据的密钥依然安全，而不仅
+仅是对今天的计算机安全。
+防篡改：每一次设备授权都用 ML-DSA-65（FIPS 204 标准，即
+"Dilithium"）签名。如果有人手动编辑 .aftq 文件——比如添加一个伪造
+的设备，或者提高设备数量上限——打开时会直接报出清晰的"签名无效"
+错误，而不会悄悄地成功。
+
+重要提示，请先阅读：不做代码混淆（obfuscation）
+--------------------------------------------------
+这个工具不会隐藏或打乱自己的源代码，即使被要求这样做也不会。以
+"抵抗分析"为目的的重度代码混淆，正是恶意软件和勒索软件打包时使用
+的同一类技术，无论出于什么理由，我们都不会制作这种东西。这里真正
+的保护完全来自上面提到的密码学——它是公开的、标准的、可审查的。
+真正的安全来自强健且可审计的数学，而不是来自一个谁都（包括你自
+己）读不懂的程序。
+
+安装
+----
+    pip install --upgrade "cryptography>=45"
+（需要一个原生支持 ML-KEM/ML-DSA 的 `cryptography` 库版本；本工具
+在 50.2 版本上构建并测试通过。）
+
+三种设备模式
+------------
+1. unlimited（无限制）——任何拿到共享"分发密钥"文件的人，都可以在
+   任意数量的设备上打开该保险库。最简单，但没有逐设备限制：谁拿到
+   密钥文件谁就能解密。
+
+2. count（数量限制）——你设定一个最大设备数（例如 3 台）。你可以现
+   在或以后逐台授权设备，直到达到该上限。第 4 台设备会被加密学方式
+   真正拒绝，而不只是被一个可能被人绕过的计数器挡住——授权需要你的
+   所有者密钥，而该密钥永远不会随保险库文件一起传播。
+
+3. named（指定设备）——在创建保险库的那一刻，就精确决定好被授权设
+   备的集合。之后永远无法再添加。
+
+分步说明："named"模式（最常用——固定的自有设备列表）
+--------------------------------------------------------
+在你的主机上，创建一次你的所有者身份（保持私密，做好备份，永远不
+要分享它）：
+    aftq-vault owner-init --out owner.json --label "my-name"
+
+在每一台应该能打开保险库的设备上，创建设备身份（同样保密，不要分
+享这个 .json 文件本身）：
+    aftq-vault device-init --out device.json --label "my-laptop"
+这还会生成 device.request.json —— 这个文件才是你要发给自己/集中收
+集的文件（它只包含公钥，可以安全地通过邮件、聊天工具等发送）。
+
+回到主机上，打包文件夹或文件，列出每一个应被允许打开它的设备请求
+文件：
+    aftq-vault pack ./my_folder -o archive.aftq --owner owner.json \
+        --mode named \
+        --device-request laptop.request.json \
+        --device-request phone.request.json
+
+在已授权的设备上打开它：
+    aftq-vault open archive.aftq -o ./restored --device device.json
+
+分步说明："count"模式（设备出现时再授权）
+------------------------------------------
+    aftq-vault pack ./my_folder -o archive.aftq --owner owner.json \
+        --mode count --max-devices 3
+
+之后，每当有新设备需要访问权限，收集它的 device.request.json，在
+持有 owner.json 的机器上运行：
+    aftq-vault authorize archive.aftq device.request.json --owner owner.json
+一旦授权满 3 台设备，该命令会明确报错失败。
+
+分步说明："unlimited"模式（最简单，没有设备数量限制）
+--------------------------------------------------------
+    aftq-vault pack ./my_folder -o archive.aftq --owner owner.json --mode unlimited
+这还会生成 archive.distribution_key.json。把这个文件（安全地）复制
+到每一台应该能打开该压缩包的设备：
+    aftq-vault open archive.aftq -o ./restored --distribution-key archive.distribution_key.json
+
+不打开也能查看保险库信息
+------------------------
+    aftq-vault info archive.aftq
+显示模式、设备上限、已使用的授权名额数量，以及设备标签。绝不会显
+示任何密钥材料。
+
+诚实地说明局限性
+----------------
+- "count"和"named"模式把访问权绑定在特定的密码学密钥上，而不是绑
+  定在具体的物理硬件上。如果有人复制了某设备的 device.json 文件本
+  身（而不仅仅是压缩包文件），他们就会继承该设备的访问权限。请像
+  保护密码一样保护 device.json 和 owner.json。
+- 这里没有远程"一键停用"开关，也没有联网验证服务器。一旦某设备被
+  授权，它就可以永久离线解密该保险库。
+- 如果丢失了 owner.json，你将无法再为"count"保险库授权新设备（已
+  授权的设备仍可正常使用）。
+- 作为输入提供的 .rar 和 .zip 文件会被原样封装；这个工具不需要也
+  不使用任何 RAR/ZIP 解压或创建库——它只是加密你交给它的任意字节内
+  容。

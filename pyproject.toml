@@ -1,0 +1,25 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "aftq"
+version = "1.0.0"
+description = "Analyze a project, plan fitting security measures, and apply them reversibly. Also: encrypted .aftq vault archives with device-limited access."
+readme = "README.md"
+requires-python = ">=3.11"
+authors = [{ name = "POC404", email = "hvost0001@gmail.com" }]
+dependencies = ["cryptography>=45"]
+
+[project.optional-dependencies]
+test = ["pytest>=7"]
+
+[project.scripts]
+aftq = "aftq.cli:main"
+aftq-vault = "aftq.vault.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["aftq", "aftq.*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

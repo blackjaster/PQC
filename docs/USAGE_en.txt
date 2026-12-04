@@ -1,0 +1,110 @@
+AFTQ VAULT — USAGE GUIDE (English)
+===================================
+
+WHAT THIS IS
+------------
+A command-line tool that packs a file, an existing .zip/.rar archive, or a
+whole folder into a single encrypted ".aftq" file, and controls which
+device(s) are allowed to open it again.
+
+Encryption: AES-256-GCM for the actual content (fast, authenticated).
+Key protection: a hybrid of ML-KEM-768 (FIPS 203, "Kyber") and X25519,
+so the key that protects your data stays safe even against a future
+quantum computer, not just against today's computers.
+Tamper-proofing: every device authorization is signed with ML-DSA-65
+(FIPS 204, "Dilithium"). If anyone edits the .aftq file by hand — to add
+a fake device, or raise the device limit — opening it will fail with a
+clear "signature is invalid" error instead of silently succeeding.
+
+IMPORTANT, READ THIS FIRST: NO CODE OBFUSCATION
+------------------------------------------------
+This tool does not hide or scramble its own source code, and it will not
+do that on request. Heavily obfuscated code whose purpose is to resist
+analysis is the same technique used to package malware and ransomware,
+and we don't produce that regardless of the stated reason. The actual
+protection here comes entirely from the cryptography above, which is
+public, standard, and reviewable — real security comes from strong,
+auditable math, not from a program nobody (including you) can read.
+
+INSTALL
+-------
+    pip install --upgrade "cryptography>=45"
+(Needs a build of the `cryptography` package with native ML-KEM/ML-DSA
+support; this was built and tested against 50.2.)
+
+THE THREE DEVICE MODES
+-----------------------
+1. unlimited — anyone who receives one shared "distribution key" file
+   can open the vault, on as many devices as they like. Simplest, but
+   it offers no per-device limit: whoever has the key file can decrypt.
+
+2. count — you set a maximum number of devices (e.g. 3). You authorize
+   devices one at a time, now or later, up to that limit. The 4th
+   device is cryptographically refused, not just blocked by a counter
+   someone could edit around — authorization requires YOUR owner key,
+   which never travels with the vault file.
+
+3. named — you decide the exact set of authorized devices at the moment
+   you create the vault. No more can ever be added afterwards.
+
+STEP-BY-STEP: "named" MODE (most common — a fixed list of your own devices)
+----------------------------------------------------------------------------
+On your main machine, create your owner identity once (keep it private,
+back it up, never share it):
+    aftq-vault owner-init --out owner.json --label "my-name"
+
+On each device that should be able to open vaults, create a device
+identity (also private, never share the .json itself):
+    aftq-vault device-init --out device.json --label "my-laptop"
+This also writes device.request.json — THIS file is what you send to
+yourself/collect centrally (it only contains public keys, safe to send
+over email, chat, etc.).
+
+Back on your main machine, pack a folder or file, naming every device
+request file that should be allowed to open it:
+    aftq-vault pack ./my_folder -o archive.aftq --owner owner.json \
+        --mode named \
+        --device-request laptop.request.json \
+        --device-request phone.request.json
+
+On an authorized device, open it:
+    aftq-vault open archive.aftq -o ./restored --device device.json
+
+STEP-BY-STEP: "count" MODE (authorize devices as they show up)
+------------------------------------------------------------------
+    aftq-vault pack ./my_folder -o archive.aftq --owner owner.json \
+        --mode count --max-devices 3
+
+Later, each time a new device should get access, collect its
+device.request.json and run, on the machine holding owner.json:
+    aftq-vault authorize archive.aftq device.request.json --owner owner.json
+This fails cleanly once 3 devices have been authorized.
+
+STEP-BY-STEP: "unlimited" MODE (simplest, no per-device limit)
+------------------------------------------------------------------
+    aftq-vault pack ./my_folder -o archive.aftq --owner owner.json --mode unlimited
+This also writes archive.distribution_key.json. Copy that file (securely)
+to every device that should be able to open the archive:
+    aftq-vault open archive.aftq -o ./restored --distribution-key archive.distribution_key.json
+
+CHECKING A VAULT WITHOUT OPENING IT
+------------------------------------
+    aftq-vault info archive.aftq
+Shows the mode, device limit, how many slots are used, and device
+labels. Never shows secret key material.
+
+HONEST LIMITATIONS
+-------------------
+- "count" and "named" modes bind access to specific cryptographic keys,
+  not to physical hardware. If someone copies a device's device.json
+  file itself (not just the archive), they inherit that device's access.
+  Protect device.json and owner.json like passwords.
+- There is no remote "kill switch" or phone-home server here. Once a
+  device is authorized, it can decrypt that vault offline, forever,
+  unless you only ever distribute 'count'/'named' vaults and never
+  reuse the same owner key for data you want to later revoke per-device.
+- Losing owner.json means you can no longer authorize new devices on a
+  'count' vault (already-authorized devices keep working).
+- .rar and .zip files given as input are wrapped as-is; this tool does
+  not need or use a RAR/ZIP-cracking or creation library — it just
+  encrypts whatever bytes you hand it.
